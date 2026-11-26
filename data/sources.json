@@ -29,6 +29,13 @@
   "cat": "Video"
  },
  {
+  "id": "pulsepoint",
+  "name": "PulsePoint Report",
+  "type": "youtube",
+  "handle": "PulsePointReport",
+  "cat": "Video"
+ },
+ {
   "id": "bbc",
   "name": "BBC World",
   "type": "rss",
