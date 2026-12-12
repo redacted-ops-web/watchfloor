@@ -373,6 +373,8 @@ body { margin: 0; }
           <button data-l="vote" aria-pressed="false" style="--c:#f59e0b"><span class="dot"></span>Election night (US)</button>
           <button data-l="ships" aria-pressed="false" style="--c:#14b8a6"><span class="dot"></span>Ships (AIS)</button>
           <button data-l="dis" aria-pressed="false" style="--c:#f97316"><span class="dot"></span>Disaster alerts</button>
+          <button data-l="cam" aria-pressed="false" style="--c:#22d3ee"><span class="dot"></span>Traffic cameras (Austin, CA)</button>
+          <button data-l="inf" aria-pressed="false" style="--c:#eab308"><span class="dot"></span>Power plants and airports</button>
         </div>
       </div>
       <div class="map-wrap" id="mapwrap">
@@ -393,6 +395,8 @@ body { margin: 0; }
           <g id="lyr-ships" style="display:none"></g>
           <g id="lyr-air" style="display:none"></g>
           <g id="lyr-dis" style="display:none"></g>
+          <g id="lyr-cam" style="display:none"></g>
+          <g id="lyr-inf" style="display:none"></g>
         </svg>
         <div class="zoomctl"><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zout" aria-label="Zoom out">&minus;</button></div>
         <canvas class="fkcv" id="fkcv" style="display:none"></canvas>
@@ -496,7 +500,7 @@ body { margin: 0; }
 
   var data = { hotspots: null, chokepoints: null, incidents: null };
   var meta = null;
-  var trkNodes = { air: [], ships: [], vote: [], dis: [] }, fk = null, flockW = 2.4, layers = { hotspots: false, chokepoints: false, incidents: false, quakes: false, nat: false, flock: false, air: false, ships: false, vote: false, dis: false }, flockLoaded = false;
+  var trkNodes = { air: [], ships: [], vote: [], dis: [], cam: [], inf: [] }, fk = null, flockW = 2.4, layers = { hotspots: false, chokepoints: false, incidents: false, quakes: false, nat: false, flock: false, air: false, ships: false, vote: false, dis: false, cam: false, inf: false }, flockLoaded = false;
   var openRows = {};
   var selected = null;
   var canEdit = false, noDb = false, isOwner = false, dbRef = null;
@@ -834,7 +838,7 @@ body { margin: 0; }
     for (var i = 0; i < markers.length; i++) markers[i].g.setAttribute('transform', 'translate(' + markers[i].x + ' ' + markers[i].y + ') scale(' + k + ')');
     if (typeof S2 !== 'undefined' && S2) S2.scale();
     for (var q = 0; q < quakeNodes.length; q++) quakeNodes[q].g.setAttribute('transform', 'translate(' + quakeNodes[q].x + ' ' + quakeNodes[q].y + ') scale(' + k + ')');
-    ['air', 'ships', 'vote', 'dis'].forEach(function (kk) { var a = trkNodes[kk]; for (var u = 0; u < a.length; u++) a[u].g.setAttribute('transform', 'translate(' + a[u].x + ' ' + a[u].y + ') scale(' + k + ')'); });
+    ['air', 'ships', 'vote', 'dis', 'cam', 'inf'].forEach(function (kk) { var a = trkNodes[kk]; for (var u = 0; u < a.length; u++) a[u].g.setAttribute('transform', 'translate(' + a[u].x + ' ' + a[u].y + ') scale(' + k + ')'); });
     for (var w = 0; w < natNodes.length; w++) natNodes[w].g.setAttribute('transform', 'translate(' + natNodes[w].x + ' ' + natNodes[w].y + ') scale(' + k + ')');
   }
   function markSelected() {
@@ -2125,6 +2129,60 @@ body { margin: 0; }
     setInterval(function () { if (layers.dis) window.loadDis(); }, 600000);
   })();
 
+  /* Traffic cameras (City of Austin and Caltrans open data) and infrastructure (WRI power plants of 1000 MW or more, OurAirports large airports), from data/cams.json and data/infra.json written by server/cams.js and server/infra.js. */
+  (function () {
+    var tp = $('#trkpop'), LOADED = { cam: 0, inf: 0 };
+    var FUEL = { Nuclear: '#a855f7', Coal: '#6b7280', Gas: '#f59e0b', Oil: '#92400e', Hydro: '#3b82f6', Solar: '#fde047', Wind: '#5eead4', Geothermal: '#f472b6', Biomass: '#84cc16', Petcoke: '#78350f', Waste: '#a8a29e', Cogeneration: '#fb923c', Storage: '#38bdf8', Wave: '#22d3ee', Tidal: '#22d3ee' };
+    function popup(node, html) {
+      tp.innerHTML = '<button class="x" aria-label="Close">×</button>' + html; tp.hidden = false; tp.querySelector('.x').addEventListener('click', function () { tp.hidden = true; });
+      var pw = Math.min(300, cw - 16), ph = tp.offsetHeight || 150, mx = (node.x - vb.x) / vb.w * cw, my = (node.y - vb.y) / vb.h * ch;
+      tp.style.left = Math.max(8, Math.min(cw - pw - 8, mx - pw / 2)) + 'px';
+      tp.style.top = Math.max(8, Math.min(ch - ph - 8, my + 16 + ph > ch ? my - ph - 16 : my + 16)) + 'px';
+      var im = tp.querySelector('img'); if (im) im.addEventListener('load', function () { popup2(node); });
+    }
+    function popup2(node) { var pw = Math.min(300, cw - 16), ph = tp.offsetHeight || 150, my = (node.y - vb.y) / vb.h * ch; tp.style.top = Math.max(8, Math.min(ch - ph - 8, my + 16 + ph > ch ? my - ph - 16 : my + 16)) + 'px'; }
+    function mk(kind, lat, lon, shapeFn, title, html) {
+      if (!isFinite(lat) || !isFinite(lon)) return null;
+      var g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'vt dz'); g.appendChild(shapeFn());
+      var t = document.createElementNS(NS, 'title'); t.textContent = title; g.appendChild(t);
+      var node = { g: g, x: X(lon), y: Y(lat) };
+      g.addEventListener('click', function (e) { e.stopPropagation(); popup(node, html); });
+      trkNodes[kind].push(node); return g;
+    }
+    function circ(r, fill) { return function () { var c = document.createElementNS(NS, 'circle'); c.setAttribute('r', r); c.setAttribute('fill', fill); return c; }; }
+    function buildCam(j) {
+      var root = $('#lyr-cam'); root.textContent = ''; trkNodes.cam = []; var fr = document.createDocumentFragment();
+      (j.cams || []).forEach(function (c) {
+        var html = '<span class="rg">Traffic camera · ' + esc(c[4]) + '</span><h3>' + esc(c[2]) + '</h3>'
+          + (c[3] ? '<img alt="Camera still image" loading="lazy" referrerpolicy="no-referrer" style="width:100%;border-radius:6px;margin:4px 0;background:var(--panel-2)" src="' + esc(c[3]) + '">' : '<p class="tkm">No still image listed.</p>')
+          + '<p class="tkm">' + c[0].toFixed(4) + ', ' + c[1].toFixed(4) + ' · Image comes straight from ' + esc(c[4]) + ' and refreshes on their schedule.</p>';
+        var g = mk('cam', c[0], c[1], circ(3.2, '#22d3ee'), c[2], html); if (g) fr.appendChild(g);
+      });
+      root.appendChild(fr); scaleMarkers();
+    }
+    function buildInf(j) {
+      var root = $('#lyr-inf'); root.textContent = ''; trkNodes.inf = []; var fr = document.createDocumentFragment();
+      (j.power || []).forEach(function (p) {
+        var col = FUEL[p[3]] || '#94a3b8', r = Math.max(3, Math.min(8, 2 + Math.sqrt(p[2]) / 9));
+        var html = '<span class="rg">Power plant · ' + esc(p[3] || 'fuel not listed') + '</span><h3>' + esc(p[4] || 'Unnamed plant') + '</h3>'
+          + '<p class="tkm">' + p[2].toLocaleString() + ' MW' + (p[5] ? ' · ' + esc(p[5]) : '') + '</p><p class="tkm">' + p[0].toFixed(3) + ', ' + p[1].toFixed(3) + ' · Source: WRI Global Power Plant Database (CC BY 4.0)</p>';
+        var g = mk('inf', p[0], p[1], circ(r, col), (p[4] || 'Power plant') + ' · ' + p[3] + ' · ' + p[2] + ' MW', html); if (g) fr.appendChild(g);
+      });
+      (j.airports || []).forEach(function (a) {
+        var html = '<span class="rg">Large airport</span><h3>' + esc(a[2]) + '</h3><p class="tkm">' + (a[3] ? esc(a[3]) + ' · ' : '') + esc(a[4]) + '</p><p class="tkm">' + a[0].toFixed(3) + ', ' + a[1].toFixed(3) + ' · Source: OurAirports (public domain)</p>';
+        var g = mk('inf', a[0], a[1], function () { var q = document.createElementNS(NS, 'rect'); q.setAttribute('x', -3); q.setAttribute('y', -3); q.setAttribute('width', 6); q.setAttribute('height', 6); q.setAttribute('fill', '#e5e7eb'); q.setAttribute('transform', 'rotate(45)'); return q; }, a[2] + (a[3] ? ' (' + a[3] + ')' : ''), html); if (g) fr.appendChild(g);
+      });
+      root.appendChild(fr); scaleMarkers();
+    }
+    function load(kind) {
+      if (Date.now() - LOADED[kind] < 60000) return;
+      fetch(kind === 'cam' ? 'data/cams.json' : 'data/infra.json', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { LOADED[kind] = Date.now(); (kind === 'cam' ? buildCam : buildInf)(j); }).catch(function () { });
+    }
+    window.loadCam = function () { load('cam'); };
+    window.loadInf = function () { load('inf'); };
+    setInterval(function () { if (layers.cam) load('cam'); if (layers.inf) load('inf'); }, 3600000);
+  })();
+
   /* Election night (US): one dot per state, coloured by whether polls are still open. Close times are approximate (last polls to close, US Eastern, standard time). No vote counts here; links go to official sources. */
   (function () {
     var ST = [['AL','Alabama',32.8,-86.8,20],['AK','Alaska',64.2,-152.5,24],['AZ','Arizona',34.2,-111.7,21],['AR','Arkansas',34.9,-92.4,20.5],['CA','California',37.2,-119.6,23],['CO','Colorado',39.0,-105.5,21],['CT','Connecticut',41.6,-72.7,20],['DE','Delaware',39.0,-75.5,20],['DC','District of Columbia',38.9,-77.0,20],['FL','Florida',28.6,-82.4,20],['GA','Georgia',32.7,-83.4,19],['HI','Hawaii',20.8,-156.3,24],['ID','Idaho',44.4,-114.6,22],['IL','Illinois',40.0,-89.2,20],['IN','Indiana',39.9,-86.3,19],['IA','Iowa',42.1,-93.5,22],['KS','Kansas',38.5,-98.4,21],['KY','Kentucky',37.5,-85.3,19],['LA','Louisiana',31.0,-92.0,21],['ME','Maine',45.4,-69.2,20],['MD','Maryland',39.0,-76.8,20],['MA','Massachusetts',42.3,-71.8,20],['MI','Michigan',44.3,-85.4,21],['MN','Minnesota',46.3,-94.3,21],['MS','Mississippi',32.7,-89.7,20],['MO','Missouri',38.4,-92.5,20],['MT','Montana',47.0,-109.6,22],['NE','Nebraska',41.5,-99.8,21],['NV','Nevada',39.3,-116.6,22],['NH','New Hampshire',43.7,-71.6,20],['NJ','New Jersey',40.2,-74.7,20],['NM','New Mexico',34.4,-106.1,21],['NY','New York',42.9,-75.5,21],['NC','North Carolina',35.6,-79.4,19.5],['ND','North Dakota',47.5,-100.5,21],['OH','Ohio',40.3,-82.8,19.5],['OK','Oklahoma',35.6,-97.5,20],['OR','Oregon',43.9,-120.6,23],['PA','Pennsylvania',40.9,-77.8,20],['RI','Rhode Island',41.7,-71.5,21],['SC','South Carolina',33.9,-80.9,19],['SD','South Dakota',44.4,-100.2,21],['TN','Tennessee',35.9,-86.4,21],['TX','Texas',31.5,-99.3,21],['UT','Utah',39.3,-111.7,22],['VT','Vermont',44.0,-72.7,19],['VA','Virginia',37.5,-78.8,19],['WA','Washington',47.4,-120.5,23],['WV','West Virginia',38.6,-80.6,19.5],['WI','Wisconsin',44.6,-89.8,21],['WY','Wyoming',43.0,-107.5,21]];
@@ -2263,7 +2321,7 @@ body { margin: 0; }
     mapWrap.addEventListener('pointerdown', function (e) { if (!e.target.closest || !e.target.closest('#fkpop')) hide(); });
     mapWrap.addEventListener('click', function (e) {
       if (!fk || !layers.flock || suppressClick) return;
-      if (e.target.closest && e.target.closest('.pop, .zoomctl, button, #lyr-hotspots, #lyr-chokepoints, #lyr-incidents, #lyr-s2, #lyr-air, #lyr-ships, #lyr-dis')) return;
+      if (e.target.closest && e.target.closest('.pop, .zoomctl, button, #lyr-hotspots, #lyr-chokepoints, #lyr-incidents, #lyr-s2, #lyr-air, #lyr-ships, #lyr-dis, #lyr-cam, #lyr-inf')) return;
       if (vb.w > 1000 * 40 / 360) return;
       var r = mapWrap.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
       var sx = vb.x + px / cw * vb.w, sy = vb.y + py / ch * vb.h, rad = Math.max(14, flockW / 2 + 6) / cw * vb.w, best = -1, bd = rad * rad, i, dx, dy, dd;
@@ -2372,6 +2430,8 @@ body { margin: 0; }
     if ((l === 'air' || l === 'ships') && layers[l]) window.loadTrack(l);
     if (l === 'vote') { if (layers[l]) window.loadVote(); else window.hideVote(); }
     if (l === 'dis' && layers[l]) window.loadDis();
+    if (l === 'cam' && layers[l]) window.loadCam();
+    if (l === 'inf' && layers[l]) window.loadInf();
     if (!layers[l] && selected && selected.kind === l) hidePop();
   });
   if (window.ResizeObserver) new ResizeObserver(measure).observe(mapWrap); else window.addEventListener('resize', measure);
