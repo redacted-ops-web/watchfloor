@@ -178,7 +178,7 @@ svg.labels .lbl, .mk.on .lbl, .mk:hover .lbl, .mk:focus-visible .lbl { display: 
 .vpanel { border-top: 1px solid var(--line); padding: 10px 14px 12px; }
 .vtabs { display: flex; gap: 6px; margin-bottom: 8px; } .vtabs button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; cursor: pointer; font: 600 12px/1.2 var(--font-body); color: var(--fg); } .vtabs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
 .vbar { display: flex; justify-content: space-between; align-items: baseline; font: 700 20px/1 var(--font-display); } .vbar .d { color: #3b8de8; } .vbar .r { color: #e8283c; } .vbar small { font: 500 11px/1 var(--font-body); color: var(--muted); }
-.map-wrap { aspect-ratio: auto; height: min(80vh, 780px); min-height: 520px; } .map-wrap.pbs { touch-action: auto; cursor: auto; } #vmapf { filter: var(--vflip, none); position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; z-index: 20; } #vmapf[hidden] { display: none; }
+.map-wrap { aspect-ratio: auto; height: min(80vh, 780px); min-height: 520px; } .map-wrap.pbs { touch-action: auto; cursor: auto; } #globe { position: absolute; inset: 0; z-index: 3; } #globe[hidden], .gnote[hidden] { display: none; } .map-wrap.globe { touch-action: auto; cursor: grab; } .map-wrap.globe svg#map, .map-wrap.globe .zoomctl { visibility: hidden; } .gnote { position: absolute; left: 10px; bottom: 8px; z-index: 4; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: calc(100% - 20px); pointer-events: none; } #vmapf { filter: var(--vflip, none); position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; z-index: 20; } #vmapf[hidden] { display: none; }
 .vnote { font-size: 11.5px; color: var(--muted); margin: 6px 0 8px; }
 .vkey { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; } .vkey div { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line)); border-radius: 6px; padding: 6px 8px; font-size: 12px; } .vkey b { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .s2 { border-top: 1px solid var(--line); }
@@ -362,6 +362,7 @@ body { margin: 0; }
     <section class="card" aria-label="Map">
       <div class="card-h">
         <div class="seg" id="regions" role="group" aria-label="Region"></div>
+        <div class="seg"><button type="button" id="g3d" aria-pressed="false" title="Show the map as a 3D globe">3D globe</button></div>
         <div class="seg lyr" id="layers" role="group" aria-label="Layers">
           <button data-l="hotspots" aria-pressed="false" style="--c:var(--crit)"><span class="dot"></span>Hotspots</button>
           <button data-l="chokepoints" aria-pressed="false" style="--c:var(--accent)"><span class="dot"></span>Chokepoints</button>
@@ -398,6 +399,7 @@ body { margin: 0; }
           <g id="lyr-cam" style="display:none"></g>
           <g id="lyr-inf" style="display:none"></g>
         </svg>
+        <div id="globe" hidden></div><div class="gnote" id="gnote" hidden>3D globe: drag to turn, scroll to zoom, click a dot for details. Flock cameras, S2 links and election night only show on the flat map.</div>
         <div class="zoomctl"><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zout" aria-label="Zoom out">&minus;</button></div>
         <canvas class="fkcv" id="fkcv" style="display:none"></canvas>
         <div class="fkhint" id="fkhint" hidden>Zoom in to a state or large city to see Flock cameras</div>
@@ -552,6 +554,7 @@ body { margin: 0; }
   }
   function goTo(v, key) {
     curView = v; curKey = key || null;
+    if (window.globeGo) window.globeGo(v);
     markRegions();
     var to = vbFor(v);
     cancelAnimationFrame(tween);
@@ -568,6 +571,7 @@ body { margin: 0; }
     var r = mapWrap.getBoundingClientRect();
     if (r.width < 10) return;
     cw = r.width; ch = r.height; AR = cw / ch; if (typeof viewFx === 'function') viewFx();
+    if (window.globeSize) window.globeSize();
     cancelAnimationFrame(tween);
     setVB(vbFor(curView));
   }
@@ -2422,6 +2426,93 @@ body { margin: 0; }
   function tickClock() { var d = new Date(); $('#clock').textContent = 'UTC ' + d.toISOString().slice(11, 19); }
   buildGrid(); buildRegions(); setupFilters(); setupShare(); setupAlerts(); applyHash(); if (!location.hash) restoreView(); loadQuakes(); setInterval(loadQuakes, 900000); loadNatural(); setInterval(loadNatural, 1800000); loadTimeline(); setInterval(loadTimeline, 600000); loadPW(); setInterval(loadPW, 1800000); S2.init(); setupAnalyst(); setupPlayer(); loadPizza(); setInterval(loadPizza, 600000); loadSensors(); setInterval(loadSensors, 600000); loadFeeds(); setInterval(loadFeeds, 300000);
   tickClock(); setInterval(tickClock, 1000); setInterval(renderMeta, 60000);
+  /* 3D globe option: draws the layers that are switched on as dots on a globe (globe.gl, vendored in vendor/, loaded only when asked for). It reuses the flat map's own markers, so every layer and popup works the same way. */
+  (function () {
+    var btn = $('#g3d'), box = $('#globe'), note = $('#gnote'), gl = null, on = false, busy = false, sig = '', timer = 0;
+    var ONE = ['click', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'touchstart', 'touchmove'];
+    ONE.forEach(function (ev) { box.addEventListener(ev, function (e) { e.stopPropagation(); }, { passive: true }); });
+    function dark() { var t = document.documentElement.getAttribute('data-theme'); return t ? t === 'dark' : !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches); }
+    function latOf(y) { return 84 - y / MAPH * 141; }
+    function lonOf(x) { return x / 1000 * 360 - 180; }
+    function shapeOf(g) { return g.querySelector('.shape') || g.querySelector('circle:not(.hit):not(.ring):not(.pulse)') || g.querySelector('path, rect, circle'); }
+    function colorOf(el) {
+      if (!el) return '#ffffff';
+      var cs = getComputedStyle(el), f = cs.fill;
+      if (!f || f === 'none' || /rgba\(.*,\s*0\)$/.test(f)) f = cs.stroke;
+      return f && f !== 'none' ? f : '#ffffff';
+    }
+    function labelOf(g) { var t = g.querySelector('title'); return (t && t.textContent) || g.getAttribute('aria-label') || (g.querySelector('text') && g.querySelector('text').textContent) || ''; }
+    function collect() {
+      var out = [];
+      function add(n, kind, id, alt) {
+        var el = shapeOf(n.g), r = el && parseFloat(el.getAttribute('r')) || 4;
+        out.push({ lat: latOf(n.y), lng: lonOf(n.x), color: colorOf(el), rad: Math.max(0.12, Math.min(0.7, r * 0.06)), alt: alt, label: labelOf(n.g), g: n.g, kind: kind, id: id });
+      }
+      markers.forEach(function (m) { if (layers[m.kind]) add(m, m.kind, m.id, 0.012); });
+      if (layers.quakes) quakeNodes.forEach(function (n) { add(n, 'quakes', null, 0.008); });
+      if (layers.nat) natNodes.forEach(function (n) { add(n, 'nat', null, 0.008); });
+      ['air', 'ships', 'dis', 'cam', 'inf'].forEach(function (k) { if (layers[k]) trkNodes[k].forEach(function (n) { add(n, k, null, k === 'cam' || k === 'inf' ? 0.004 : 0.01); }); });
+      return out;
+    }
+    function signature() {
+      return [markers.length, quakeNodes.length, natNodes.length, trkNodes.air.length, trkNodes.ships.length, trkNodes.dis.length, trkNodes.cam.length, trkNodes.inf.length, ['hotspots', 'chokepoints', 'incidents', 'quakes', 'nat', 'air', 'ships', 'dis', 'cam', 'inf'].map(function (k) { return layers[k] ? 1 : 0; }).join(''), dark() ? 'd' : 'l'].join('|');
+    }
+    function pops() { return Array.prototype.filter.call(mapWrap.querySelectorAll('.pop'), function (e) { return !e.hidden; }); }
+    function hideAll() { hidePop(); pops().forEach(function (e) { e.hidden = true; }); }
+    function place(ev) {
+      var r = mapWrap.getBoundingClientRect(), px = ev ? ev.clientX - r.left : cw / 2, py = ev ? ev.clientY - r.top : ch / 2;
+      pops().forEach(function (e) {
+        var pw = Math.min(300, cw - 16), ph = e.offsetHeight || 150;
+        e.style.left = Math.max(8, Math.min(cw - pw - 8, px - pw / 2)) + 'px';
+        e.style.top = Math.max(8, Math.min(ch - ph - 8, py + 16 + ph > ch ? py - ph - 16 : py + 16)) + 'px';
+      });
+    }
+    function sync() {
+      if (!on || !gl) return;
+      var s = signature(); if (s === sig) return; sig = s;
+      gl.globeImageUrl('vendor/' + (dark() ? 'earth-dark.jpg' : 'earth-day.jpg')).pointsData(collect());
+    }
+    function create() {
+      gl = Globe()(box)
+        .backgroundColor('rgba(0,0,0,0)').showAtmosphere(true).atmosphereColor(dark() ? '#4f7cac' : '#7aa7d9').atmosphereAltitude(0.18)
+        .pointLat('lat').pointLng('lng').pointColor('color').pointRadius('rad').pointAltitude('alt').pointResolution(6)
+        .pointLabel(function (d) { return d.label ? '<div style="font:12px system-ui;padding:3px 6px;background:rgba(15,23,42,.92);color:#fff;border-radius:4px;max-width:240px">' + esc(d.label) + '</div>' : ''; })
+        .onPointClick(function (d, ev) {
+          hideAll();
+          if (d.kind === 'hotspots' || d.kind === 'chokepoints' || d.kind === 'incidents') select(d.kind, d.id);
+          else d.g.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          place(ev);
+        })
+        .onGlobeClick(hideAll);
+      window.globeSize(); window.globeGo(curView, true);
+    }
+    window.globeSize = function () { if (gl && on) { var r = mapWrap.getBoundingClientRect(); gl.width(r.width).height(r.height); } };
+    window.globeGo = function (v, instant) {
+      if (!gl || !on || !v) return;
+      gl.pointOfView({ lat: v.lat, lng: v.lon, altitude: v.span >= 340 ? 2.4 : Math.max(0.35, v.span / 70) }, instant ? 0 : 800);
+    };
+    window.globeSync = sync;
+    window.globeOff = function () {
+      if (!on) return; on = false; clearInterval(timer); mapWrap.classList.remove('globe'); box.hidden = true; note.hidden = true;
+      btn.setAttribute('aria-pressed', 'false'); hideAll(); setVB(vbFor(curView));
+    };
+    function turnOn() {
+      if (layers.vote) { var vb2 = document.querySelector('button[data-l="vote"]'); if (vb2) vb2.click(); }
+      on = true; mapWrap.classList.add('globe'); box.hidden = false; note.hidden = false; btn.setAttribute('aria-pressed', 'true'); hideAll();
+      if (!gl) create(); else { window.globeSize(); window.globeGo(curView, true); }
+      sig = ''; sync(); timer = setInterval(sync, 3000);
+    }
+    btn.addEventListener('click', function () {
+      if (on) { window.globeOff(); return; }
+      if (window.Globe) { turnOn(); return; }
+      if (busy) return; busy = true; btn.textContent = 'Loading globe...';
+      var sc = document.createElement('script'); sc.src = 'vendor/globe.gl.min.js';
+      sc.onload = function () { busy = false; btn.textContent = '3D globe'; turnOn(); };
+      sc.onerror = function () { busy = false; btn.textContent = '3D globe'; btn.title = 'The 3D globe could not be loaded.'; btn.textContent = '3D globe (unavailable)'; };
+      document.head.appendChild(sc);
+    });
+  })();
+
   $('#layers').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     var l = b.dataset.l; layers[l] = !layers[l]; b.setAttribute('aria-pressed', layers[l]);
@@ -2431,6 +2522,8 @@ body { margin: 0; }
     if (l === 'vote') { if (layers[l]) window.loadVote(); else window.hideVote(); }
     if (l === 'dis' && layers[l]) window.loadDis();
     if (l === 'cam' && layers[l]) window.loadCam();
+    if (l === 'vote' && layers[l] && window.globeOff) window.globeOff();
+    if (window.globeSync) setTimeout(window.globeSync, 50);
     if (l === 'inf' && layers[l]) window.loadInf();
     if (!layers[l] && selected && selected.kind === l) hidePop();
   });
