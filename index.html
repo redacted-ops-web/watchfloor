@@ -1651,7 +1651,7 @@ body { margin: 0; }
       if (mk.length) {
         var oil = mk.filter(function (m) { return m.id === 'cl.f'; })[0] || mk[0], big = mk.some(function (m) { return m.chg != null && Math.abs(m.chg) >= (m.id === '^vix' ? 15 : m.id === 'btc.v' ? 6 : 3); });
         var fm = function (m) { return m.name + ' ' + m.unit + m.price.toLocaleString(undefined, { maximumFractionDigits: 2 }) + (m.chg != null ? ' (' + (m.chg > 0 ? '+' : '') + m.chg + '%)' : ''); };
-        SENS.markets = { label: 'Markets', value: old || j.marketsOk === false ? 'data stale' : fm(oil), color: old || j.marketsOk === false ? 'var(--faint)' : (big ? 'var(--sev)' : 'var(--muted)'), title: old ? 'Market data is out of date.' : 'Last daily close and change on the previous close: ' + mk.map(fm).join('; ') + '. Source: Stooq.' };
+        SENS.markets = { label: 'Markets', value: old || j.marketsOk === false ? 'data stale' : fm(oil), color: old || j.marketsOk === false ? 'var(--faint)' : (big ? 'var(--sev)' : 'var(--muted)'), title: old ? 'Market data is out of date.' : 'Last daily close and change on the previous close: ' + mk.map(fm).join('; ') + '. Source: Yahoo Finance.' };
       } else delete SENS.markets;
       if (sc) {
         var stl = old || j.sanctionsOk === false;
